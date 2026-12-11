@@ -11,6 +11,7 @@ import { execFileSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
 import { ACTIVE_DAYS, deliveryMetrics, HISTORY_MAX, LIVE_GUARDS, featuredRow, northStarFrom, scanRepo, dailyCounts, findGelRun, gelFromRecord, isGelRun, median, percentile, repoEntry, sdlcFlags, summarizeRuns, totals, workflowStats } from "../site/scan.mjs";
 
@@ -22,6 +23,17 @@ export const resolveOrg = (env = process.env) => env.CILYTICS_ORG || env.GITHUB_
 export const reposPath = (type, name) => (type === "User" ? `/users/${name}/repos?type=owner&sort=pushed` : `/orgs/${name}/repos?type=public&sort=pushed`);
 // Pure: a status worth another try (a GitHub 5xx or a network blip), not a real answer like 404 or 403.
 export const retryable = (status) => status == null || status >= 500;
+// Skip a repository with its own access error. A rate limit affects the entire collection.
+export const unreachable = (err) => !err?.rateLimited && [403, 404, 451].includes(err?.status);
+
+async function isRateLimited(response) {
+	if (response?.status === 429) return true;
+	if (response?.status !== 403) return false;
+	if (response.headers.has("retry-after") || response.headers.get("x-ratelimit-remaining") === "0") return true;
+	const body = await response.json().catch(() => null);
+	return /rate limit/i.test(body?.message ?? "");
+}
+
 export async function gh(path, tries = 4, wait = 1000) {
 	for (let n = 1; ; n++) {
 		let res = null;
@@ -35,7 +47,12 @@ export async function gh(path, tries = 4, wait = 1000) {
 			});
 		} catch {}
 		if (res?.ok) return res.json();
-		if (n >= tries || !retryable(res?.status)) throw new Error(`${path}: HTTP ${res?.status ?? "network error"}`);
+		if (n >= tries || !retryable(res?.status)) {
+			const status = res?.status;
+			const rateLimited = await isRateLimited(res);
+			const detail = rateLimited ? `GitHub rate limit (HTTP ${status})` : `HTTP ${status ?? "network error"}`;
+			throw Object.assign(new Error(`${path}: ${detail}`), { status, rateLimited });
+		}
 		await new Promise((r) => setTimeout(r, wait * 2 ** n));
 	}
 }
@@ -131,12 +148,17 @@ export async function collect(now, org = resolveOrg(), maxRepos = Number(process
 	const active = all.filter((r) => !r.archived && !r.fork && Date.parse(r.pushed_at) >= cutoff).slice(0, maxRepos);
 	const repos = [], allRuns = [], allPulls = [];
 	for (const r of active) {
-		const runs = (
-			await gh(`/repos/${org}/${r.name}/actions/runs?branch=${encodeURIComponent(r.default_branch)}&per_page=100&exclude_pull_requests=true`)
-		).workflow_runs;
-		const prs = await ghAll(`/repos/${org}/${r.name}/pulls?state=open`);
-		// One page of recently closed pull requests is enough for a 30-day window in all but the busiest repos.
-		const pulls = await gh(`/repos/${org}/${r.name}/pulls?state=closed&sort=updated&direction=desc&per_page=100`);
+		let runs, prs, pulls;
+		try {
+			runs = (await gh(`/repos/${org}/${r.name}/actions/runs?branch=${encodeURIComponent(r.default_branch)}&per_page=100&exclude_pull_requests=true`)).workflow_runs;
+			prs = await ghAll(`/repos/${org}/${r.name}/pulls?state=open`);
+			// One page of recently closed pull requests is enough for most repos' 30-day window.
+			pulls = await gh(`/repos/${org}/${r.name}/pulls?state=closed&sort=updated&direction=desc&per_page=100`);
+		} catch (err) {
+			if (!unreachable(err)) throw err;
+			console.warn(`skipping ${org}/${r.name}: ${err.message}`);
+			continue;
+		}
 		allRuns.push(...runs);
 		allPulls.push(...pulls);
 		let rootNames = [];
@@ -223,7 +245,7 @@ const readJson = (file, fallback) => {
 	}
 };
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
 	const { values } = parseArgs({ options: { out: { type: "string" }, scores: { type: "string" }, "scores-repo": { type: "string" }, "scores-url": { type: "string" }, history: { type: "string" }, featured: { type: "string" }, "featured-out": { type: "string" }, ranked: { type: "string" }, "ranked-prev": { type: "string" } } });
 	const data = await collect(Date.now());
 	if (values.scores) {
@@ -259,6 +281,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 	}
 	if (values.featured && values["featured-out"]) {
 		const f = await collectFeatured(readJson(values.featured, []), Date.now());
+		// --ranked: a long list (Ranker's repos) scanned one rotating window per run, the rest kept from the previous run.
+		// Without this the input was parsed and silently ignored, and the action's Ranker step did nothing. The rows merge
+		// into the featured write below, so there is still one place that writes the file.
+		if (values.ranked) {
+			const list = readJson(values.ranked, []).filter((x) => typeof x === "string");
+			const prev = readJson(values["ranked-prev"], { rows: [] }).rows || [];
+			const ranked = await collectRanked(list, prev, Date.now());
+			const seen = new Set(f.rows.map((r) => r.repo));
+			f.rows.push(...ranked.filter((r) => !seen.has(r.repo)));
+		}
 		writeFileSync(values["featured-out"], `${JSON.stringify({ generatedAt: f.generatedAt, rows: f.rows })}\n`);
 		writeFileSync(values["featured-out"].replace(/featured-scores\.json$/, "featured-scans.json"), `${JSON.stringify({ generatedAt: f.generatedAt, scans: f.scans })}\n`);
 	}

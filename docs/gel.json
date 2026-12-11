@@ -1,19 +1,66 @@
 {
   "mode": "block",
   "guards": {
-    "secret-scan": "block",
-    "pinned-actions": "block",
-    "workflow-permissions": "block",
-    "dead-links": "block",
-    "done-without-green": "block",
-    "five-second-test": "block",
-    "north-star": "report",
     "adr-required": "block",
+    "agent-readiness": "block",
+    "agent-surface": "report",
     "api-contract": "block",
+    "change-verified": "report",
+    "checks-green": "report",
+    "click-map": "report",
+    "crawl-trap": "block",
+    "cta-label": "block",
+    "curl-https-only": "report",
+    "dead-links": "block",
+    "debug-statements": "block",
+    "dependabot-config": "report",
+    "deploy-delivered": "report",
+    "done-without-green": "block",
+    "env-example-parity": "block",
+    "five-second-test": "block",
+    "frozen-install": "block",
+    "gitattributes-eol": "block",
+    "grasp": "block",
+    "html-a11y-basics": "block",
+    "ice-score": "report",
+    "input-in-viewport": "report",
+    "install-ignore-scripts": "report",
+    "legal-pages": "report",
+    "llm-surface": "block",
+    "log-injection": "report",
     "migrations-append-only": "block",
+    "model-deprecation": "block",
+    "next-cta": "block",
+    "north-star": "report",
+    "package-metadata": "block",
+    "perf-budget": "report",
+    "pinned-actions": "block",
+    "product-brief": "report",
+    "public-env-secrets": "block",
+    "queue-cost-budget": "report",
+    "queue-main-duplicates": "report",
+    "queue-merge-group-parity": "report",
+    "queue-required-satisfiable": "report",
     "release-integrity": "block",
-    "tests-with-change": "block"
+    "repeat-fix": "report",
+    "repo-health": "report",
+    "risk-history": "report",
+    "secret-scan": "block",
+    "seo-meta": "block",
+    "site-files": "report",
+    "sonar-patterns": "report",
+    "stale-base": "report",
+    "status-declared": "report",
+    "tests-with-change": "block",
+    "worker-request-budget": "report",
+    "worker-site-hygiene": "report",
+    "workflow-checkout-safety": "block",
+    "workflow-permissions": "block",
+    "workflow-timeouts": "block",
+    "wrangler-observability": "block"
   },
+  "status": "production",
+  "owner": "@odykyi",
   "north_star": {
     "metric": "share of CI runs that fail across flisk-sh repositories (last 100 runs of each)",
     "baseline": "the first hourly snapshot, 2026-11-16, with 11.6% of runs failing",
@@ -25,5 +72,43 @@
     "evidence": "docs/north-star/README.md",
     "max_age_days": 30,
     "measure": "node scripts/measure-north-star.mjs"
+  },
+  "reasons": {
+    "report": "A guard is report where the repo already held it advisory, where it needs a base, PR, history, account usage or a declaration this checkout cannot supply, or where it had findings on the day this file was written. Promote one to block when its findings are zero and CI should hold that line."
+  },
+  "brief": {
+    "what": {
+      "answer": "shows which CI workflows are red, flaky or slow across a GitHub org",
+      "metric": "share of CI runs failing",
+      "target": 5.8,
+      "better": "lower"
+    },
+    "who": {
+      "answer": "engineering leads and maintainers of a GitHub org or user account",
+      "metric": "GitHub stars",
+      "target": 25
+    },
+    "why": {
+      "answer": "red and flaky workflows go unseen until someone is blocked by one",
+      "metric": "red workflows right now",
+      "target": 5,
+      "better": "lower"
+    },
+    "how": {
+      "answer": "reads the GitHub API each hour and publishes a static page, with no model or server",
+      "metric": "CI runs analysed per snapshot",
+      "target": 1000
+    },
+    "where": {
+      "answer": "live at cilytics.flisk.si and as a GitHub Action in your own repository",
+      "metric": "forks of the repository",
+      "target": 5
+    },
+    "when": {
+      "answer": "every hour, and each time someone asks whether CI is healthy",
+      "metric": "hours since the newest snapshot",
+      "target": 2,
+      "better": "lower"
+    }
   }
 }
