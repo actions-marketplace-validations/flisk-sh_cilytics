@@ -17,18 +17,18 @@ jobs:
     permissions:
       contents: write # push the cilytics-data branch
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22.23.5
       - name: Check out Flisk for its scoreboard
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
           repository: flisk-sh/flisk-cli
           path: flisk
           persist-credentials: false
       - name: Check out GEL for the five-second test
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        uses: actions/checkout@a37ce9120846195fa4ece8f58b268e6043cb2f26 # v3.7.0
         with:
           repository: flisk-sh/gel
           ref: 2f24a26f57b0e1d2b0143ed19cb83aab118af92e
