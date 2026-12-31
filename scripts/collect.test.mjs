@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { collect, gh, retryable, dailyCounts, findGelRun, gelFromRecord, median, percentile, reposPath, resolveOrg, sdlcFlags, summarizeRuns, totals, workflowStats } from "./collect.mjs";
+import { collect, existingRuns, gh, retryable, dailyCounts, findGelRun, gelFromRecord, median, percentile, reposPath, resolveOrg, sdlcFlags, summarizeRuns, totals, workflowStats } from "./collect.mjs";
 
 const NOW = Date.parse("2026-11-12T12:00:00Z");
 const run = (workflow_id, name, conclusion, status = "completed", day = "2026-11-12") => ({
@@ -219,7 +219,12 @@ test("the page and the action carry no fixed org, and load the Flisk bar and ana
 	assert.match(action, /scripts\/collect\.mjs/);
 });
 
-import { rankedWindow, mergeRankedRows } from "./collect.mjs";
+import { rankedWindow, mergeRankedRows, windowTurn } from "./collect.mjs";
+test("windowTurn follows the run number, so a 6-hourly timer skips no repos", () => {
+	assert.equal(windowTurn(Date.UTC(2026, 0, 1), "42"), 42);
+	assert.equal(windowTurn(7 * 3600000, undefined), 7);
+});
+
 test("rankedWindow rotates through the list and covers it in turn", () => {
 	const list = Array.from({ length: 10 }, (_, i) => `o/r${i}`);
 	assert.deepEqual(rankedWindow(list, 5, 20), [...list].sort());
@@ -327,7 +332,7 @@ test("collectNorthStar falls back to a root gel.json when docs/ has none", async
 });
 
 test("collectNorthStar judges the newer of the committed result and the one a run published to the north-star branch", async () => {
-	const cfg = { north_star: { metric: "start time", baseline: "compose", target: { ratio: 8, better: "lower" }, result: "bench/ns.json" } };
+	const cfg = { north_star: { metric: "start time", baseline: "compose", target: { ratio: 8, better: "lower" }, result: "docs/bench/ns.json" } };
 	const run = "https://github.com/o/r/actions/runs/7";
 	const branch = { value: 2.5, baseline: 26.1, unit: "s", measuredAt: "2026-11-21T00:00:00Z", run };
 	const old = { value: 20, baseline: 26.1, unit: "s", measuredAt: "2026-11-01T00:00:00Z" };
@@ -395,4 +400,25 @@ test("collect skips a repo GitHub blocks (403) instead of failing the whole run,
 		globalThis.fetch = real;
 		console.warn = warn;
 	}
+});
+
+test("a workflow that was deleted does not stay red, and one that is still there does", async (t) => {
+	const runs = [run(1, "CI", "failure"), run(2, "Old e2e", "failure"), run(2, "Old e2e", "success")];
+	assert.deepEqual(existingRuns(runs, [{ id: 1 }]).map((r) => r.name), ["CI"]);
+
+	const answers = (workflows) => async (url) => {
+		const path = String(url).replace("https://api.github.com", "");
+		const json = (b, status = 200) => new Response(JSON.stringify(b), { status });
+		if (path === "/users/acme") return json({ type: "Organization" });
+		if (path.startsWith("/orgs/acme/repos")) return json([{ name: "app", html_url: "https://github.com/acme/app", default_branch: "main", pushed_at: new Date().toISOString(), stargazers_count: 1, archived: false, fork: false }]);
+		if (path.includes("/actions/runs?")) return json({ workflow_runs: runs });
+		if (path.includes("/actions/workflows?")) return workflows ? json({ total_count: workflows.length, workflows }) : json({}, 404);
+		return json([]);
+	};
+	const real = globalThis.fetch;
+	t.after(() => { globalThis.fetch = real; });
+	globalThis.fetch = answers([{ id: 1 }]);
+	assert.equal((await collect(NOW, "acme")).totals.red, 1);
+	globalThis.fetch = answers(null);
+	assert.equal((await collect(NOW, "acme")).totals.red, 2);
 });

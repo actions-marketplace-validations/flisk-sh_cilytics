@@ -1,9 +1,9 @@
 # Dogfood: Cilytics for the flisk-sh org, published to GitHub Pages from the cilytics-data branch
 # (https://cilytics.flisk.si/). Uses the action from this checkout, so a PR here is tested before it ships.
 name: Cilytics (flisk-sh)
+# Every 6 hours, at 00:17, 06:17, 12:17 and 18:17 UTC. The timer is the Worker in flisk-sh/flisk-cli
+# (workers/discord-bot-trigger), not GitHub's schedule, which went a whole afternoon without one run.
 on:
-  schedule:
-    - cron: "17 * * * *"
   workflow_dispatch:
 permissions:
   contents: read
@@ -18,7 +18,7 @@ jobs:
       contents: write # push the cilytics-data branch
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 22.23.5
       - name: Check out Flisk for its scoreboard
@@ -36,14 +36,17 @@ jobs:
           persist-credentials: false
       - name: Websites in the flisk.si catalog
         run: |
-          curl -fsS https://raw.githubusercontent.com/flisk-sh/flisk.si/main/_data/catalog.yml | grep -oE '^ +url: https?://[^ ]+' | sed -E 's/^ +url: //' | grep -vE 'github.com|npmjs.com|/mcp$' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify([...new Set(s.split("\n").filter(Boolean))])))' > sites.json
+          curl --proto =https -fsS https://raw.githubusercontent.com/flisk-sh/flisk.si/main/_data/catalog.yml | grep -oE '^ +url: https?://[^ ]+' | sed -E 's/^ +url: //' | grep -vE 'github.com|npmjs.com|/mcp$' | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify([...new Set(s.split("\n").filter(Boolean))])))' > sites.json
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
-      - run: bun install --frozen-lockfile
+      - run: bun install --ignore-scripts --frozen-lockfile
         working-directory: flisk/cli
       - name: Flisk scoreboard
         run: node flisk/scripts/scores/run.mjs --root flisk --json > scores.json
       - name: Ranker's repos, scored a window at a time
-        run: curl -fsS https://ranker.flisk.si/api/repos | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>console.log(JSON.stringify(JSON.parse(s).map(r=>r.repo))))' > ranked.json || echo '[]' > ranked.json
+        run: |
+          curl --proto =https -fsS -o ranker-repos.json https://ranker.flisk.si/api/repos \
+            && jq -c '[.[].repo]' ranker-repos.json > ranked.json \
+            || echo '[]' > ranked.json
       - uses: ./
         with:
           ranked-file: ranked.json
@@ -62,7 +65,7 @@ jobs:
   # The published page answers before the run counts as green.
   health:
     needs: collect
-    uses: flisk-sh/.github/.github/workflows/deploy-health.yml@b5eeea945364038cd2143e9676b77fc9af293dfa # v1.4.0
+    uses: flisk-sh/.github/.github/workflows/deploy-health.yml@f4a7cf54a888162729b0710bfbc54e92b0128c80 # v1.5.0
     permissions:
       contents: read
     with:

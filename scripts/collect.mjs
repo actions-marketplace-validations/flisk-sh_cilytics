@@ -13,7 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { parseArgs } from "node:util";
-import { ACTIVE_DAYS, deliveryMetrics, HISTORY_MAX, LIVE_GUARDS, featuredRow, northStarFrom, scanRepo, dailyCounts, findGelRun, gelFromRecord, isGelRun, median, percentile, repoEntry, sdlcFlags, summarizeRuns, totals, workflowStats } from "../site/scan.mjs";
+import { ACTIVE_DAYS, deliveryMetrics, HISTORY_MAX, LIVE_GUARDS, featuredRow, northStarFrom, scanRepo, dailyCounts, defaultFileNames, findGelRun, gelFromRecord, isGelRun, median, percentile, repoEntry, sdlcFlags, summarizeRuns, totals, workflowStats } from "../site/scan.mjs";
 
 export { deliveryMetrics, dailyCounts, findGelRun, gelFromRecord, isGelRun, median, percentile, sdlcFlags, summarizeRuns, totals, workflowStats };
 
@@ -254,6 +254,23 @@ export async function collectFlow(org, stalePRs, now, use = outsideUse()) {
 	};
 }
 
+// Pure: the runs whose workflow the repository still has. GitHub leaves a deleted workflow out of its list, but keeps its runs.
+export const existingRuns = (runs, workflows) => {
+	const ids = new Set(workflows.map((w) => w.id));
+	return runs.filter((r) => ids.has(r.workflow_id));
+};
+
+// A deleted workflow never runs again, so one that failed last would stay red for good. Asked only where something is red.
+async function dropDeleted(runs, repo) {
+	if (!summarizeRuns(runs).red) return runs;
+	try {
+		const { total_count, workflows } = await gh(`/repos/${repo}/actions/workflows?per_page=100`);
+		return total_count > workflows.length ? runs : existingRuns(runs, workflows);
+	} catch {
+		return runs;
+	}
+}
+
 async function collectGel(runs, org) {
 	const run = findGelRun(runs);
 	if (!run) return { installed: false };
@@ -272,6 +289,8 @@ export async function collect(now, org = resolveOrg(), maxRepos = Number(process
 	const repos = [], allRuns = [], allPulls = [];
 	let stalePRs = 0;
 	const use = outsideUse();
+	// GitHub applies the account's default files only from a public `.github` repository.
+	const defaultNames = all.some((r) => r.name === ".github" && !r.private) ? await defaultFileNames(org, gh) : [];
 	for (const r of active) {
 		let runs, prs, pulls;
 		try {
@@ -284,6 +303,7 @@ export async function collect(now, org = resolveOrg(), maxRepos = Number(process
 			console.warn(`skipping ${org}/${r.name}: ${err.message}`);
 			continue;
 		}
+		const current = await dropDeleted(runs, `${org}/${r.name}`);
 		allRuns.push(...runs);
 		allPulls.push(...pulls);
 		stalePRs += staleCount(prs, now);
@@ -297,7 +317,7 @@ export async function collect(now, org = resolveOrg(), maxRepos = Number(process
 		} catch {}
 		const gel = await collectGel(runs, org);
 		const northStar = await collectNorthStar(`${org}/${r.name}`, r.default_branch, rootNames, now);
-		repos.push(repoEntry({ repo: r, runs, openPRs: prs.length, rootNames, githubNames, gel, now, pulls, northStar }));
+		repos.push(repoEntry({ repo: r, runs: current, openPRs: prs.length, rootNames, githubNames, defaultNames, gel, now, pulls, northStar }));
 	}
 	repos.sort((a, b) => b.red - a.red || (a.passRate ?? 101) - (b.passRate ?? 101) || a.name.localeCompare(b.name));
 	const skipped = all.length - active.length;
@@ -336,10 +356,10 @@ export async function collectFeatured(list, now) {
 
 // A long list (Ranker's repos) cannot all be scanned in one run under the workflow token's hourly quota, so each run scans one
 // rotating window of `size` repos and keeps the other rows from the previous run. Pure: returns the repos to scan now.
-export function rankedWindow(list, hour, size) {
-	const all = [...new Set(list)].sort();
+export function rankedWindow(list, turn, size) {
+	const all = [...new Set(list)].sort((a, b) => (String(a) < String(b) ? -1 : String(a) > String(b) ? 1 : 0));
 	if (all.length <= size) return all;
-	const start = (hour * size) % all.length;
+	const start = (turn * size) % all.length;
 	return Array.from({ length: size }, (_, i) => all[(start + i) % all.length]);
 }
 
@@ -351,11 +371,15 @@ export function mergeRankedRows(list, prevRows, newRows) {
 	return [...by.values()];
 }
 
+// Pure: which window a run takes. The workflow's run number moves one window a run, however often it runs; the clock is
+// for a run outside Actions.
+export const windowTurn = (now, run) => Number(run) || Math.floor(now / 3600000);
+
 export async function collectRanked(list, prevRows, now, size = 60) {
 	const guards = await loadGuards();
 	const text = async (url) => (await fetch(url)).text();
 	const fresh = [];
-	for (const full of rankedWindow(list, Math.floor(now / 3600000), size)) {
+	for (const full of rankedWindow(list, windowTurn(now, process.env.GITHUB_RUN_NUMBER), size)) {
 		try {
 			fresh.push({ ...featuredRow(await scanRepo(full, { json: gh, text, guards, now })), at: new Date(now).toISOString() });
 		} catch {}

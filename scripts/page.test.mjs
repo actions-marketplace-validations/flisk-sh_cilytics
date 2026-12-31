@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 
 const canonicalUrl = "https://cilytics.flisk.si/";
@@ -18,6 +18,10 @@ function metadata(key) {
 test("Cilytics declares one canonical page URL", () => {
 	const canonical = [...activeTags.matchAll(/<link\s+rel="canonical"\s+href="([^"]+)"\s*>/g)];
 	assert.deepEqual(canonical.map(([, href]) => href), [canonicalUrl]);
+});
+
+test("the title names Flisk", () => {
+	assert.match(head, /<title>[^<]*Flisk/);
 });
 
 test("Cilytics has a complete Open Graph preview", () => {
@@ -40,4 +44,28 @@ test("Cilytics offers a token field when GitHub's anonymous limit is used up", (
 	assert.match(html, /cilytics-gh-token/);
 	assert.match(html, /Authorization = "Bearer "/);
 	assert.match(html, /tokenForm\(\)/);
+});
+
+test("?data= and ?history= accept only same-site paths and raw.githubusercontent.com", () => {
+	const line = html.match(/const okUrl = .*;/)?.[0];
+	assert.ok(line, "okUrl is defined");
+	const okUrl = new Function(`${line}; return okUrl;`)();
+	for (const good of ["/data.json", "./data.json", "../data.json", "https://raw.githubusercontent.com/flisk-sh/cilytics/cilytics-data/data.json"]) {
+		assert.ok(okUrl(good), good);
+	}
+	for (const bad of ["//evil.com/x", "/\\evil.com/x", "https://evil.com/x", "javascript:alert(1)", "", null]) {
+		assert.ok(!okUrl(bad), String(bad));
+	}
+});
+
+test("Cilytics sets its text in Flisk Sans from the shared stylesheet, with no other text font", () => {
+	const links = [...activeTags.matchAll(/<link\s+rel="stylesheet"\s+href="([^"]+)"/g)].map(([, href]) => href);
+	assert.deepEqual(links, ["https://flisk.si/assets/fonts/flisk-sans.css?v=1"]);
+	assert.match(html, /--sans:'Flisk Sans',system-ui/);
+	assert.doesNotMatch(html, /Geist|fonts\.googleapis|fonts\.gstatic|@font-face/i);
+	assert.equal(existsSync(new URL("../site/fonts", import.meta.url)), false);
+});
+
+test("Cilytics says Flisk Sans loads from GitHub, which sees the visitor's IP address", () => {
+	assert.match(html, /<footer>[\s\S]*Flisk Sans[\s\S]*raw\.githubusercontent\.com[\s\S]*IP address[\s\S]*<\/footer>/);
 });
